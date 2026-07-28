@@ -373,10 +373,15 @@ def is_manifest_version_compatible(manifest: dict, app_version: str | None = Non
 
 
 def try_fetch_channel_gallery(gallery_filename: str):
+    # urllib.request.urlopen defaults to "no timeout" which can hang the request
+    # forever when the host stops responding mid-connection. Bound it so a flaky
+    # upstream (raw.githubusercontent.com is reachable but slow on this lab's
+    # network) can't stall /server/announcements for 60+ seconds.
+    urlopen_timeout = 5
     channel = os.environ.get("TLAB_GALLERY_CHANNEL", TLAB_GALLERY_CHANNEL).strip() or "stable"
     manifest_url = f"{TLAB_CHANNEL_GALLERIES_BASE_URL}/{channel}/latest/manifest.json"
     try:
-        with urllib.request.urlopen(manifest_url) as resp:
+        with urllib.request.urlopen(manifest_url, timeout=urlopen_timeout) as resp:
             manifest = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         print(f"⚠️  Channel manifest unavailable: {manifest_url} ({e})")
@@ -395,5 +400,5 @@ def try_fetch_channel_gallery(gallery_filename: str):
         return None, manifest_url
 
     gallery_url = f"{TLAB_CHANNEL_GALLERIES_BASE_URL}/{channel}/latest/{gallery_filename}"
-    with urllib.request.urlopen(gallery_url) as resp:
+    with urllib.request.urlopen(gallery_url, timeout=urlopen_timeout) as resp:
         return resp.read(), gallery_url
