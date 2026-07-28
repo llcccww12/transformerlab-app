@@ -53,6 +53,11 @@ def _data_disk_env() -> dict:
         # cache and the workspace, so the makedirs() in flashinfer.jit.core
         # succeeds instead of throwing ENOSPC.
         "FLASHINFER_WORKSPACE_BASE": "/root/lanyun-fs/transformerlab_home",
+        # vLLM itself. Defaults to ~/.cache/vllm and ~/.config/vllm on the
+        # system disk. Without overrides, registry._save_modelinfo_to_cache
+        # fails with ENOSPC during model resolution.
+        "VLLM_CACHE_ROOT": "/root/lanyun-fs/transformerlab_home/.cache/vllm",
+        "VLLM_CONFIG_ROOT": "/root/lanyun-fs/transformerlab_home/.config/vllm",
     }
 
 
