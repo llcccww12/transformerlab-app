@@ -270,7 +270,11 @@ async def update_cache_from_remote(gallery_filename: str):
             f.write(data)
         print(f"☁️  Updated gallery from remote: {remote_gallery}")
     except Exception as e:
-        print(f"❌ Failed to update gallery from remote: {remote_gallery} {e}")
+        # Use gallery_filename rather than remote_gallery: if try_fetch_channel_gallery
+        # raises (e.g., RemoteDisconnected on the manifest fetch) before returning,
+        # remote_gallery was never assigned and the original print raised a
+        # secondary UnboundLocalError that masked the real cause.
+        print(f"❌ Failed to update gallery from remote ({gallery_filename}): {e}")
 
 
 async def get_gallery_file(filename: str):
