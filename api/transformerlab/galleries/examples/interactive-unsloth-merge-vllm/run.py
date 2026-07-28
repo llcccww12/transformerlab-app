@@ -89,7 +89,12 @@ def main():
             "-c",
             f"""
 import os
-# Force the China mirror: huggingface.co is unreachable from the lab cloud.
+# Huggingface.co is unreachable from the lab cloud. The lab cloud runs an
+# `academic-proxy` that blocks hf-mirror.com with 403. The merge step only
+# needs to download a single public model (Qwen2.5-0.5B-Instruct), so we
+# disable the proxy entirely and route downloads through hf-mirror.com.
+for _k in ("https_proxy", "http_proxy", "HTTPS_PROXY", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+    os.environ.pop(_k, None)
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 os.environ.setdefault("HF_HOME", "/root/lanyun-fs/hf-cache")
 os.environ.setdefault("TRANSFORMERS_CACHE", "/root/lanyun-fs/hf-cache")
