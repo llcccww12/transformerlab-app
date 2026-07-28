@@ -1,0 +1,47 @@
+name: unsloth-merge-vllm
+github_repo_url: https://github.com/llcccww12/transformerlab-app
+github_repo_dir: api/transformerlab/galleries/examples/interactive-unsloth-merge-vllm
+resources:
+  cpus: 4
+  memory: 16
+setup: |
+  if ! command -v uv >/dev/null 2>&1; then curl -LsSf https://astral.sh/uv/install.sh | sh; fi
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  uv venv ~/unsloth-merge-venv --seed --python 3.11
+  . ~/unsloth-merge-venv/bin/activate
+  uv pip install --upgrade unsloth vllm gradio openai pyngrok
+run: |
+  python interactive-unsloth-merge-vllm/run.py
+envs:
+  PYTHONUNBUFFERED: "1"
+parameters:
+  adapter_path:
+    field_name: "LoRA Adapter Path"
+    env_var: "ADAPTER_PATH"
+    field_type: "str"
+    required: true
+    placeholder: "/root/lanyun-fs/transformerlab_home/orgs/<org>/workspace/experiments/alpha/jobs/<id>/models/<id>_unsloth_trained_model"
+    help_text: "Absolute path on remote host to a Unsloth LoRA adapter (folder with adapter_config.json)."
+  base_model:
+    field_name: "Base Model"
+    env_var: "BASE_MODEL"
+    field_type: "str"
+    required: true
+    placeholder: "unsloth/Qwen2.5-0.5B-Instruct"
+    default: "unsloth/Qwen2.5-0.5B-Instruct"
+    help_text: "HuggingFace model id used as the base for the LoRA adapter."
+  ngrok_authtoken:
+    field_name: "ngrok Authtoken"
+    env_var: "NGROK_AUTHTOKEN"
+    field_type: "str"
+    required: true
+    placeholder: "2abc..."
+    password: true
+    help_text: "Get a free token at https://dashboard.ngrok.com/get-started/your-authtoken"
+  merged_dir:
+    field_name: "Merged Model Output Dir"
+    env_var: "MERGED_DIR"
+    field_type: "str"
+    required: false
+    placeholder: "/root/lanyun-fs/transformerlab_home/merged_models/<job_id>"
+    help_text: "Where to write the merged full-precision model on remote. Defaults to /root/lanyun-fs/transformerlab_home/merged_models/<job_id>."
