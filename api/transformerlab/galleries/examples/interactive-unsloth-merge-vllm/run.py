@@ -89,7 +89,8 @@ def main():
             "-c",
             f"""
 import os
-os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+# Force the China mirror: huggingface.co is unreachable from the lab cloud.
+os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 os.environ.setdefault("HF_HOME", "/root/lanyun-fs/hf-cache")
 os.environ.setdefault("TRANSFORMERS_CACHE", "/root/lanyun-fs/hf-cache")
 os.environ.setdefault("TMPDIR", "/root/lanyun-fs/transformerlab_home/tmp")
