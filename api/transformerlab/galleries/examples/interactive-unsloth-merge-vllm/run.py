@@ -19,7 +19,6 @@ LOG_FILES = [
     LOG_DIR / "merge.log",
     LOG_DIR / "vllm.log",
     LOG_DIR / "gradio.log",
-    LOG_DIR / "ngrok.log",
 ]
 
 
@@ -100,7 +99,6 @@ def main():
     _ensure_logs()
     adapter_path = os.environ["ADAPTER_PATH"]
     base_model = os.environ.get("BASE_MODEL", "unsloth/Qwen2.5-0.5B-Instruct")
-    ngrok_token = os.environ["NGROK_AUTHTOKEN"]
     # Treat empty MERGED_DIR (user left the field blank in the UI) as
     # "use default". os.environ.get returns '' when the var is set but
     # empty, which then causes os.makedirs('') to raise FileNotFoundError.
@@ -228,35 +226,26 @@ print('MERGE_DONE')
         env=gradio_env,
     )
 
-    # 4) ngrok
-    ngrok_log = open(LOG_FILES[3], "a", buffering=1)
-    ngrok = subprocess.Popen(
-        [
-            "ngrok",
-            "http",
-            "7860",
-            "--authtoken",
-            ngrok_token,
-            "--log",
-            str(LOG_FILES[3]),
-        ],
-        stdout=ngrok_log,
-        stderr=subprocess.STDOUT,
-    )
-
-    print("ngrok started; tail /tmp/unsloth-merge-vllm/ngrok.log for URL", flush=True)
+    # 4) ngrok is already running — the SSH provider's wrapper script
+    # (`tfl-remote-trap`) launches ngrok before invoking this script, using
+    # `~/ngrok-unsloth-merge-vllm.yml` with both `vllm_api` and
+    # `gradio_chat_ui` tunnels. Its public URL lands in `/tmp/ngrok.log`.
+    # Starting a second ngrok here would race for the same fixed domain
+    # and, worse, would inherit our `https_proxy` env var, which corrupts
+    # ngrok's CRL fetch with "asn1: structure error" and bricks auth.
+    print("ngrok URL is in /tmp/ngrok.log (started by wrapper)", flush=True)
     print(f"API server listening at http://127.0.0.1:8000", flush=True)
 
     try:
         while True:
             time.sleep(60)
-            for p in [vllm, gradio, ngrok]:
+            for p in [vllm, gradio]:
                 if p.poll() is not None:
                     sys.exit(f"subprocess {p.args} died")
     except KeyboardInterrupt:
         pass
     finally:
-        for p in [vllm, gradio, ngrok]:
+        for p in [vllm, gradio]:
             try:
                 p.terminate()
             except Exception:
