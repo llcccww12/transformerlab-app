@@ -791,6 +791,16 @@ async def get_tunnel_info_for_job(
         if isinstance(provider_job_ids, list) and provider_job_ids:
             provider_job_id = provider_job_ids[-1]
 
+    # Fallback: provider_launch_result.job_id. Without this, the next branch
+    # calls provider_instance.list_jobs() which does a fresh SSH connection on
+    # every tunnel_info poll (paramiko password auth handshake takes ~1.5s),
+    # and the webapp polls this endpoint every 3s from three components.
+    # Mirrors the same fallback in the provider_logs handler.
+    if provider_job_id is None:
+        provider_launch_result = job_data.get("provider_launch_result")
+        if isinstance(provider_launch_result, dict):
+            provider_job_id = provider_launch_result.get("job_id")
+
     if provider_job_id is None:
         provider_jobs = None
         try:
