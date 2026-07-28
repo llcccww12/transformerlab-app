@@ -62,7 +62,14 @@ def main():
     )
     os.makedirs(merged_dir, exist_ok=True)
 
-    # 1) Merge LoRA + base -> full model
+    # 1) Merge LoRA + base -> full model.
+    # `merged_4bit_forced` keeps the base's bnb-4bit NF4 weights and merges
+    # the LoRA deltas into them. `merged_16bit` would work for a 16-bit base,
+    # but `unsloth/Qwen2.5-0.5B-Instruct` is a bnb-4bit model: Unsloth silently
+    # warns "Base model should be a 16bits or mxfp4 base model for a 16bit
+    # model merge" and writes only LoRA adapter files (no config.json), which
+    # vLLM then rejects. vLLM auto-detects bnb-4bit from quantization_config
+    # in config.json so no extra `--quantization bitsandbytes` flag needed.
     merge_log = open(LOG_FILES[0], "a", buffering=1)
     merge = subprocess.Popen(
         [
@@ -73,7 +80,7 @@ import os
 from unsloth import FastLanguageModel
 model, tokenizer = FastLanguageModel.from_pretrained('{base_model}')
 model.load_adapter('{adapter_path}')
-model.save_pretrained_merged('{merged_dir}', tokenizer, save_method='merged_16bit')
+model.save_pretrained_merged('{merged_dir}', tokenizer, save_method='merged_4bit_forced')
 print('MERGE_DONE')
 """,
         ],
@@ -84,6 +91,16 @@ print('MERGE_DONE')
     if rc != 0:
         _dump(LOG_FILES[0])
         sys.exit(f"merge failed rc={rc}")
+    # Sanity check: ensure config.json was written. If only adapter files are
+    # present, Unsloth silently fell back to LoRA-only save (rc=0) and vLLM
+    # will fail. Surface this clearly instead of letting vLLM fail with a
+    # cryptic pydantic ValidationError.
+    if not (pathlib.Path("{merged_dir}") / "config.json").exists():
+        _dump(LOG_FILES[0])
+        sys.exit(
+            "merge produced no config.json: Unsloth fell back to LoRA-only save. "
+            "Check that base model and adapter are compatible with merged_4bit_forced."
+        )
 
     # 2) vLLM OpenAI server
     vllm_log = open(LOG_FILES[1], "a", buffering=1)
