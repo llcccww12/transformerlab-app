@@ -135,7 +135,7 @@ print('MERGE_DONE')
     # present, the merge silently fell back to LoRA-only save and vLLM will
     # fail. Surface this clearly instead of letting vLLM fail with a
     # cryptic pydantic ValidationError.
-    if not (pathlib.Path("{merged_dir}") / "config.json").exists():
+    if not (pathlib.Path(merged_dir) / "config.json").exists():
         _dump(LOG_FILES[0])
         sys.exit("merge produced no config.json. Check merge.log above for errors.")
 
