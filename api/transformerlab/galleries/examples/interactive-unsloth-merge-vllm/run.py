@@ -58,6 +58,12 @@ def _data_disk_env() -> dict:
         # fails with ENOSPC during model resolution.
         "VLLM_CACHE_ROOT": "/root/lanyun-fs/transformerlab_home/.cache/vllm",
         "VLLM_CONFIG_ROOT": "/root/lanyun-fs/transformerlab_home/.config/vllm",
+        # Triton (the topk_topp_sampler kernel). Defaults to ~/.triton/cache
+        # on the system disk and ENOSPCs when the sampler fires. Set this
+        # before the first inference, not after.
+        "TRITON_CACHE_DIR": "/root/lanyun-fs/transformerlab_home/.triton/cache",
+        # XDG cache home for any tool that respects it (vLLM config etc).
+        "XDG_CACHE_HOME": "/root/lanyun-fs/transformerlab_home/.cache",
     }
 
 
