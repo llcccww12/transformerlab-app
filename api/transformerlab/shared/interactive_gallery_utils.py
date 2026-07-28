@@ -82,7 +82,20 @@ def build_ngrok_tunnel_command(entry_id: str, ports: list[dict[str, Any]]) -> st
     printf_cmd = " ".join(printf_parts) + f" > {config_path}"
     # Run ngrok in the background so task-level run commands can continue uninterrupted.
     # Wrap in a subshell so callers can safely append `; <next command>` without producing `&;`.
-    start_cmd = f"(ngrok start --all --config {config_path} --log=stdout > /tmp/ngrok.log 2>&1 &)"
+    #
+    # After starting ngrok, poll /tmp/ngrok.log for the public URL and echo it
+    # to the parent shell's stdout. The tunnel_info parser reads stdout.log, so
+    # the URL has to land there — otherwise the parser returns "no URLs found"
+    # even though ngrok is up, and the UI modal stays in loading state.
+    url_discovery = (
+        "for i in 1 2 3 4 5 6 7 8 9 10; do "
+        "sleep 1; "
+        'url=$(grep -m1 -oE "https://[a-zA-Z0-9-]+\\.ngrok-free\\.(app|dev)" '
+        "/tmp/ngrok.log 2>/dev/null); "
+        'if [ -n "$url" ]; then echo "$url"; break; fi; '
+        "done"
+    )
+    start_cmd = f"(ngrok start --all --config {config_path} --log=stdout > /tmp/ngrok.log 2>&1 &) && {url_discovery}"
 
     return f"{install_and_auth}; {printf_cmd} && {start_cmd}"
 
