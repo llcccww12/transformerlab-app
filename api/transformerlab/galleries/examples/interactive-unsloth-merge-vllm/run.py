@@ -53,9 +53,12 @@ def main():
     adapter_path = os.environ["ADAPTER_PATH"]
     base_model = os.environ.get("BASE_MODEL", "unsloth/Qwen2.5-0.5B-Instruct")
     ngrok_token = os.environ["NGROK_AUTHTOKEN"]
-    merged_dir = os.environ.get(
-        "MERGED_DIR",
-        f"/root/lanyun-fs/transformerlab_home/merged_models/{os.environ.get('_TFL_JOB_ID', 'adhoc')}",
+    # Treat empty MERGED_DIR (user left the field blank in the UI) as
+    # "use default". os.environ.get returns '' when the var is set but
+    # empty, which then causes os.makedirs('') to raise FileNotFoundError.
+    merged_dir = (
+        os.environ.get("MERGED_DIR", "").strip()
+        or f"/root/lanyun-fs/transformerlab_home/merged_models/{os.environ.get('_TFL_JOB_ID', 'adhoc')}"
     )
     os.makedirs(merged_dir, exist_ok=True)
 
