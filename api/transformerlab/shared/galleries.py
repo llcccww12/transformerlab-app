@@ -75,7 +75,11 @@ async def get_announcements_gallery():
     Get the announcements gallery.
     This contains announcements to display to users.
     """
-    await update_gallery_cache_file(ANNOUNCEMENTS_GALLERY_FILE)
+    # Refresh from remote at most once every 5 minutes. Without the age gate,
+    # every /server/announcements request re-fetches the manifest + the
+    # announcement JSON, which on this lab's network takes ~5s per fetch
+    # and stalls the webapp modal that polls this endpoint.
+    await maybe_update_gallery_cache_file(ANNOUNCEMENTS_GALLERY_FILE, max_age_seconds=300)
     return await get_gallery_file(ANNOUNCEMENTS_GALLERY_FILE)
 
 
