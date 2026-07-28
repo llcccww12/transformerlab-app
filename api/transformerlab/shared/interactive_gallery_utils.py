@@ -83,6 +83,13 @@ def build_ngrok_tunnel_command(entry_id: str, ports: list[dict[str, Any]]) -> st
     # Run ngrok in the background so task-level run commands can continue uninterrupted.
     # Wrap in a subshell so callers can safely append `; <next command>` without producing `&;`.
     #
+    # The subshell first unsets any https_proxy / http_proxy inherited from the
+    # SSH provider's network_turbo setup (used to accelerate pip/uv/apt downloads).
+    # Ngrok's CRL fetch is corrupted when going through that academic proxy
+    # (asn1: structure error on the certificate revocation list), so it must
+    # talk directly to ngrok.com. Unsetting proxy only inside this subshell
+    # keeps pip/uv/apt downloads in the parent shell using the fast proxy.
+    #
     # After starting ngrok, poll /tmp/ngrok.log for the public URL and echo it
     # to the parent shell's stdout. The tunnel_info parser reads stdout.log, so
     # the URL has to land there — otherwise the parser returns "no URLs found"
@@ -95,7 +102,11 @@ def build_ngrok_tunnel_command(entry_id: str, ports: list[dict[str, Any]]) -> st
         'if [ -n "$url" ]; then echo "$url"; break; fi; '
         "done"
     )
-    start_cmd = f"(ngrok start --all --config {config_path} --log=stdout > /tmp/ngrok.log 2>&1 &) && {url_discovery}"
+    start_cmd = (
+        f"(unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY all_proxy ALL_PROXY; "
+        f"ngrok start --all --config {config_path} --log=stdout > /tmp/ngrok.log 2>&1 &) "
+        f"&& {url_discovery}"
+    )
 
     return f"{install_and_auth}; {printf_cmd} && {start_cmd}"
 
