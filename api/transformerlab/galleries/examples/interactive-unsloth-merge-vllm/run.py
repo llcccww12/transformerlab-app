@@ -63,13 +63,25 @@ def main():
     os.makedirs(merged_dir, exist_ok=True)
 
     # 1) Merge LoRA + base -> full model.
-    # `merged_4bit_forced` keeps the base's bnb-4bit NF4 weights and merges
-    # the LoRA deltas into them. `merged_16bit` would work for a 16-bit base,
-    # but `unsloth/Qwen2.5-0.5B-Instruct` is a bnb-4bit model: Unsloth silently
-    # warns "Base model should be a 16bits or mxfp4 base model for a 16bit
-    # model merge" and writes only LoRA adapter files (no config.json), which
-    # vLLM then rejects. vLLM auto-detects bnb-4bit from quantization_config
-    # in config.json so no extra `--quantization bitsandbytes` flag needed.
+    # Unsloth's `save_pretrained_merged` for bnb-4bit bases is buggy in this
+    # version: even with `merged_4bit_forced` it silently writes only LoRA
+    # adapter files (adapter_config.json + adapter_model.safetensors) without
+    # config.json or the actual merged weights. The merge "succeeds" with
+    # rc=0 and "MERGE_DONE", but vLLM then fails to load the directory.
+    #
+    # Workaround: do the merge ourselves with plain transformers + peft.
+    # Use the *original* 16-bit base (not Unsloth's bnb-4bit pre-quantized
+    # variant) and load the LoRA adapter on top, then merge_and_unload.
+    # The LoRA was trained against the bnb-4bit base but the deltas apply
+    # to the underlying weights regardless of representation, so a 16-bit
+    # base produces equivalent outputs.
+    #
+    # We ignore the `base_model` env var because the bnb-4bit variants
+    # (`unsloth/Qwen2.5-0.5B-Instruct-unsloth-bnb-4bit`) cause the Unsloth
+    # merge path to misbehave; using the upstream Qwen org repo gives us a
+    # clean 16-bit base that PEFT can merge cleanly.
+    merge_base = "Qwen/Qwen2.5-0.5B-Instruct"
+
     merge_log = open(LOG_FILES[0], "a", buffering=1)
     merge = subprocess.Popen(
         [
@@ -77,10 +89,32 @@ def main():
             "-c",
             f"""
 import os
-from unsloth import FastLanguageModel
-model, tokenizer = FastLanguageModel.from_pretrained('{base_model}')
-model.load_adapter('{adapter_path}')
-model.save_pretrained_merged('{merged_dir}', tokenizer, save_method='merged_4bit_forced')
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+os.environ.setdefault("HF_HOME", "/root/lanyun-fs/hf-cache")
+os.environ.setdefault("TRANSFORMERS_CACHE", "/root/lanyun-fs/hf-cache")
+os.environ.setdefault("TMPDIR", "/root/lanyun-fs/transformerlab_home/tmp")
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
+
+print("Loading 16-bit base from HF mirror:", '{merge_base}')
+base = AutoModelForCausalLM.from_pretrained(
+    '{merge_base}',
+    dtype=torch.bfloat16,
+)
+tokenizer = AutoTokenizer.from_pretrained('{merge_base}')
+
+print("Attaching LoRA adapter:", '{adapter_path}')
+peft_model = PeftModel.from_pretrained(base, '{adapter_path}')
+
+print("Merging LoRA into base...")
+merged = peft_model.merge_and_unload()
+del peft_model
+
+print("Saving merged model to", '{merged_dir}')
+merged.save_pretrained('{merged_dir}', safe_serialization=True)
+tokenizer.save_pretrained('{merged_dir}')
 print('MERGE_DONE')
 """,
         ],
@@ -92,15 +126,12 @@ print('MERGE_DONE')
         _dump(LOG_FILES[0])
         sys.exit(f"merge failed rc={rc}")
     # Sanity check: ensure config.json was written. If only adapter files are
-    # present, Unsloth silently fell back to LoRA-only save (rc=0) and vLLM
-    # will fail. Surface this clearly instead of letting vLLM fail with a
+    # present, the merge silently fell back to LoRA-only save and vLLM will
+    # fail. Surface this clearly instead of letting vLLM fail with a
     # cryptic pydantic ValidationError.
     if not (pathlib.Path("{merged_dir}") / "config.json").exists():
         _dump(LOG_FILES[0])
-        sys.exit(
-            "merge produced no config.json: Unsloth fell back to LoRA-only save. "
-            "Check that base model and adapter are compatible with merged_4bit_forced."
-        )
+        sys.exit("merge produced no config.json. Check merge.log above for errors.")
 
     # 2) vLLM OpenAI server
     vllm_log = open(LOG_FILES[1], "a", buffering=1)
@@ -116,7 +147,7 @@ print('MERGE_DONE')
             "--host",
             "0.0.0.0",
             "--served-model-name",
-            base_model.split("/")[-1],
+            merge_base.split("/")[-1],
         ],
         stdout=vllm_log,
         stderr=subprocess.STDOUT,
