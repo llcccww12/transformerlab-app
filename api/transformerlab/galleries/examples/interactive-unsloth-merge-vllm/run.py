@@ -9,7 +9,12 @@ import sys
 import time
 import urllib.request
 
-LOG_DIR = pathlib.Path("/tmp/unsloth-merge-vllm")
+# Logs go to the data disk. /tmp is on the system disk which is permanently
+# 100% full, and any buffered write to a /tmp log file would silently fail.
+# That made vLLM appear to die without writing anything — its stdout/stderr
+# were going to /tmp/unsloth-merge-vllm/vllm.log which couldn't accept new
+# bytes, so the subprocess hung or crashed with no visible error.
+LOG_DIR = pathlib.Path("/root/lanyun-fs/transformerlab_home/logs/unsloth-merge-vllm")
 LOG_FILES = [
     LOG_DIR / "merge.log",
     LOG_DIR / "vllm.log",
