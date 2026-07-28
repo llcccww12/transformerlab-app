@@ -159,6 +159,15 @@ async def lifespan(app: FastAPI):
 
         await start_remote_job_queue_worker()
 
+        # Pre-warm and keep refreshing the announcements cache in the background
+        # so /server/announcements never blocks on a 10-15s remote fetch.
+        from transformerlab.services.announcements_cache_service import (
+            start_announcements_cache_worker,
+            stop_announcements_cache_worker,
+        )
+
+        await start_announcements_cache_worker()
+
         # Sweep abandoned chunked-upload staging dirs older than 24 h
         from transformerlab.services.upload_service import sweep_expired_uploads
 
@@ -177,6 +186,9 @@ async def lifespan(app: FastAPI):
         await stop_remote_job_queue_worker()
         await stop_tasks_migration_worker()
         await stop_jobs_migration_worker()
+        from transformerlab.services.announcements_cache_service import stop_announcements_cache_worker
+
+        await stop_announcements_cache_worker()
     from transformerlab.services.process_registry import get_registry
 
     get_registry().kill_all()

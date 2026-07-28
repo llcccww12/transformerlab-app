@@ -74,12 +74,16 @@ async def get_announcements_gallery():
     """
     Get the announcements gallery.
     This contains announcements to display to users.
+
+    Returns the cached file only — never blocks on a remote fetch on the
+    request path. A background worker (services.announcements_cache_service)
+    keeps the cache warm by running maybe_update_gallery_cache_file on a
+    timer (default every 5 min) and pre-warming it at server startup.
+
+    The remote fetch (manifest + announcement JSON) takes 10-15s on this
+    lab's network, which would otherwise stall the webapp's announcements
+    modal right after page load.
     """
-    # Refresh from remote at most once every 5 minutes. Without the age gate,
-    # every /server/announcements request re-fetches the manifest + the
-    # announcement JSON, which on this lab's network takes ~5s per fetch
-    # and stalls the webapp modal that polls this endpoint.
-    await maybe_update_gallery_cache_file(ANNOUNCEMENTS_GALLERY_FILE, max_age_seconds=300)
     return await get_gallery_file(ANNOUNCEMENTS_GALLERY_FILE)
 
 
