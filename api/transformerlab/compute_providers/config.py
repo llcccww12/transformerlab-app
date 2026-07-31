@@ -83,6 +83,9 @@ class ComputeProviderConfig(BaseModel):
     # Used by AWS, Azure and GCP for resource naming
     team_id: Optional[str] = None
 
+    # SSH-specific config
+    ssh_password: Optional[str] = None
+
 
 def load_compute_providers_config(
     config_path: Optional[str] = None,
@@ -345,6 +348,19 @@ def create_compute_provider(config: ComputeProviderConfig) -> "ComputeProvider":
             credentials_path=config.credentials_path,
             service_account_json=config.service_account_json,
             service_account_email=config.service_account_email,
+            extra_config=config.extra_config,
+        )
+    elif config.type == "ssh":
+        from .ssh import SSHProvider
+
+        if not config.ssh_host:
+            raise ValueError("SSH provider requires ssh_host in config")
+        return SSHProvider(
+            ssh_host=config.ssh_host,
+            ssh_user=config.ssh_user,
+            ssh_key_path=config.ssh_key_path,
+            ssh_port=config.ssh_port,
+            ssh_password=config.ssh_password,
             extra_config=config.extra_config,
         )
     else:
