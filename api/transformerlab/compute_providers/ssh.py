@@ -20,6 +20,19 @@ _LOCAL_JOB_DIR_CACHE_TS: float = 0.0
 _LOCAL_JOB_DIR_CACHE_TTL = 60.0
 
 
+def _local_orgs_root() -> str:
+    """Return the local app orgs root, independent of macOS /Users/<user> layout.
+
+    Uses TFL_HOME_DIR (set by the lab SDK at startup) when available, otherwise
+    falls back to ~/.transformerlab/orgs. This lets the SSH provider run on
+    Linux/Ubuntu where /Users/<user> doesn't exist.
+    """
+    home = os.environ.get("TFL_HOME_DIR")
+    if home:
+        return os.path.join(home, "orgs")
+    return os.path.expanduser("~/.transformerlab/orgs")
+
+
 def _find_local_job_dir(job_id: str) -> Optional[str]:
     """Return the local job directory for a given job_id, or None.
 
@@ -28,10 +41,12 @@ def _find_local_job_dir(job_id: str) -> Optional[str]:
     """
     global _LOCAL_JOB_DIR_CACHE, _LOCAL_JOB_DIR_CACHE_TS
     now = time.time()
-    if now - _LOCAL_JOB_DIR_CACHE_TS > _LOCAL_JOB_DIR_CACHE_TTL or not _LOCAL_JOB_DIR_CACHE:
+    if (
+        now - _LOCAL_JOB_DIR_CACHE_TS > _LOCAL_JOB_DIR_CACHE_TTL
+        or not _LOCAL_JOB_DIR_CACHE
+    ):
         _LOCAL_JOB_DIR_CACHE.clear()
-        user = os.getenv("USER") or "laiweichao"
-        root = f"/Users/{user}/.transformerlab/orgs"
+        root = _local_orgs_root()
         try:
             import glob as _glob
 
@@ -123,7 +138,9 @@ class SSHProvider(ComputeProvider):
         try:
             import paramiko
         except ImportError:
-            raise ImportError("paramiko is required for SSH provider. Install with: pip install paramiko")
+            raise ImportError(
+                "paramiko is required for SSH provider. Install with: pip install paramiko"
+            )
 
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -188,8 +205,12 @@ class SSHProvider(ComputeProvider):
             "TFL_STORAGE_PROVIDER": "local",
         }
         if local_job_dir:
-            user = getpass.getuser()
-            local_anchor = f"/Users/{user}/.transformerlab"
+            local_anchor = os.path.expanduser("~/.transformerlab")
+            if not local_job_dir.startswith(local_anchor):
+                # Fallback to TFL_HOME_DIR (set by lab SDK)
+                tfl_home = os.environ.get("TFL_HOME_DIR")
+                if tfl_home:
+                    local_anchor = tfl_home
             if local_job_dir.startswith(local_anchor):
                 # Strip the trailing /experiments/<exp>/jobs/<id> segment
                 # so TFL_WORKSPACE_DIR points at the workspace root, not
@@ -197,13 +218,17 @@ class SSHProvider(ComputeProvider):
                 # <workspace>/experiments/<exp>/jobs/<id> and would
                 # otherwise produce ".../workspace/experiments/<exp>/jobs/<id>/experiments/<exp>/jobs/<id>/..."
                 # with the wrong suffix.
-                suffix = local_job_dir[len(local_anchor) :]  # "/orgs/<org_id>/workspace/experiments/<exp>/jobs/<id>"
+                suffix = local_job_dir[
+                    len(local_anchor) :
+                ]  # "/orgs/<org_id>/workspace/experiments/<exp>/jobs/<id>"
                 # Walk back to the workspace root
                 marker = "/experiments/"
                 idx = suffix.find(marker)
                 if idx >= 0:
                     workspace_suffix = suffix[:idx]  # "/orgs/<org_id>/workspace"
-                    overrides["TFL_WORKSPACE_DIR"] = f"{self.REMOTE_HOME_DIR}{workspace_suffix}"
+                    overrides["TFL_WORKSPACE_DIR"] = (
+                        f"{self.REMOTE_HOME_DIR}{workspace_suffix}"
+                    )
         return overrides
 
     def describe_remote_path(self, remote_path: str) -> dict:
@@ -249,7 +274,9 @@ class SSHProvider(ComputeProvider):
             ssh = self._get_ssh_client()
             try:
                 # Get the system disk usage
-                stdin, stdout, stderr = ssh.exec_command("df / --output=pcent 2>/dev/null | tail -1", timeout=5)
+                stdin, stdout, stderr = ssh.exec_command(
+                    "df / --output=pcent 2>/dev/null | tail -1", timeout=5
+                )
                 pct = stdout.read().decode("utf-8").strip().rstrip("%")
                 if pct.isdigit() and int(pct) < 90:
                     # System disk has plenty of space; use the original path
@@ -265,7 +292,10 @@ class SSHProvider(ComputeProvider):
         try:
             for candidate in self._DISK_PATHS_TO_CHECK:
                 # Check if the path exists and is writable
-                check_cmd = f"[ -d '{candidate}' ] && [ -w '{candidate}' ] && echo OK || echo NO"
+                check_cmd = (
+                    f"[ -d '{candidate}' ] && [ -w '{candidate}' ] "
+                    f"&& echo OK || echo NO"
+                )
                 stdin, stdout, stderr = ssh.exec_command(check_cmd, timeout=5)
                 result = stdout.read().decode("utf-8").strip()
                 if result == "OK":
@@ -274,13 +304,19 @@ class SSHProvider(ComputeProvider):
                     # that _remote_env_overrides sets. Strip the local
                     # /Users/<user>/.transformerlab prefix so we don't
                     # embed the Mac username on the remote.
-                    user = getpass.getuser()
-                    local_anchor = f"/Users/{user}/.transformerlab"
+                    local_anchor = os.path.expanduser("~/.transformerlab")
+                    if not local_job_dir.startswith(local_anchor):
+                        tfl_home = os.environ.get("TFL_HOME_DIR")
+                        if tfl_home:
+                            local_anchor = tfl_home
                     rel_path = local_job_dir
                     if rel_path.startswith(local_anchor):
                         rel_path = rel_path[len(local_anchor) :]
                     new_path = f"{self.REMOTE_HOME_DIR}{rel_path}"
-                    logger.info(f"System disk >=90% full; redirecting remote job from {local_job_dir} to {new_path}")
+                    logger.info(
+                        f"System disk >=90% full; redirecting remote job "
+                        f"from {local_job_dir} to {new_path}"
+                    )
                     return new_path
         finally:
             ssh.close()
@@ -310,10 +346,11 @@ class SSHProvider(ComputeProvider):
         try:
             import glob as _glob
 
-            user = os.getenv("USER") or "laiweichao"
             deleted_ids: set = set()
             for index_path in _glob.glob(
-                f"/Users/{user}/.transformerlab/orgs/*/workspace/experiments/*/jobs/*/index.json"
+                os.path.join(
+                    _local_orgs_root(), "*/workspace/experiments/*/jobs/*/index.json"
+                )
             ):
                 try:
                     with open(index_path) as f:
@@ -328,7 +365,9 @@ class SSHProvider(ComputeProvider):
             self._jobs = {k: v for k, v in self._jobs.items() if k not in deleted_ids}
             if len(self._jobs) != before:
                 self._save_registry()
-                logger.info(f"SSH registry: purged {before - len(self._jobs)} DELETED job(s)")
+                logger.info(
+                    f"SSH registry: purged {before - len(self._jobs)} DELETED job(s)"
+                )
         except Exception as e:
             logger.debug(f"purge_deleted_jobs failed: {e}")
 
@@ -559,7 +598,8 @@ rm -f "$JOB_DIR/pid"
             # process group when the channel closes, killing run.sh before
             # the task's setup command can run.
             ssh.exec_command(
-                f"chmod +x {script_path} && setsid bash -c 'exec {script_path}' </dev/null >/dev/null 2>&1 &"
+                f"chmod +x {script_path} && "
+                f"setsid bash -c 'exec {script_path}' </dev/null >/dev/null 2>&1 &"
             )
             # Brief sleep so the detached process has time to fork off
             # before exec_command's channel closes.
@@ -591,7 +631,9 @@ rm -f "$JOB_DIR/pid"
                     local_stdout = os.path.join(local_job_dir, "stdout.log")
                     try:
                         with open(local_stdout, "wb") as f:
-                            stdin, stdout, stderr = ssh.exec_command(f"cat {remote_job_dir}/stdout.log 2>/dev/null")
+                            stdin, stdout, stderr = ssh.exec_command(
+                                f"cat {remote_job_dir}/stdout.log 2>/dev/null"
+                            )
                             f.write(stdout.read())
                     except Exception:
                         pass
@@ -600,21 +642,29 @@ rm -f "$JOB_DIR/pid"
                     local_stderr = os.path.join(local_job_dir, "stderr.log")
                     try:
                         with open(local_stderr, "wb") as f:
-                            stdin, stdout, stderr = ssh.exec_command(f"cat {remote_job_dir}/stderr.log 2>/dev/null")
+                            stdin, stdout, stderr = ssh.exec_command(
+                                f"cat {remote_job_dir}/stderr.log 2>/dev/null"
+                            )
                             f.write(stdout.read())
                     except Exception:
                         pass
 
                     # Check if job has completed (look for status file)
                     try:
-                        stdin, stdout, stderr = ssh.exec_command(f"cat {remote_job_dir}/status 2>/dev/null")
+                        stdin, stdout, stderr = ssh.exec_command(
+                            f"cat {remote_job_dir}/status 2>/dev/null"
+                        )
                         status = stdout.read().decode("utf-8").strip()
 
                         # Always update the lab-SDK-style output file so the
                         # UI shows progress in real-time (not just on completion).
-                        local_output = os.path.join(local_job_dir, f"output_{job_id}.txt")
+                        local_output = os.path.join(
+                            local_job_dir, f"output_{job_id}.txt"
+                        )
                         try:
-                            stdin, stdout, stderr = ssh.exec_command(f"cat {remote_job_dir}/stdout.log 2>/dev/null")
+                            stdin, stdout, stderr = ssh.exec_command(
+                                f"cat {remote_job_dir}/stdout.log 2>/dev/null"
+                            )
                             with open(local_output, "wb") as f:
                                 f.write(stdout.read())
                         except Exception:
@@ -623,9 +673,13 @@ rm -f "$JOB_DIR/pid"
                         if status in ("completed", "stopped", "cancelled"):
                             # Read exit code
                             try:
-                                stdin, stdout, stderr = ssh.exec_command(f"cat {remote_job_dir}/exit_code 2>/dev/null")
+                                stdin, stdout, stderr = ssh.exec_command(
+                                    f"cat {remote_job_dir}/exit_code 2>/dev/null"
+                                )
                                 exit_code = stdout.read().decode("utf-8").strip()
-                                with open(os.path.join(local_job_dir, "exit_code"), "w") as f:
+                                with open(
+                                    os.path.join(local_job_dir, "exit_code"), "w"
+                                ) as f:
                                     f.write(exit_code or "0")
                             except Exception:
                                 pass
@@ -639,7 +693,11 @@ rm -f "$JOB_DIR/pid"
                                     remote_index = f"{remote_job_dir}/index.json"
                                     local_index = f"{local_job_dir}/index.json"
                                     remote_mtime = sftp.stat(remote_index).st_mtime
-                                    local_mtime = os.path.getmtime(local_index) if os.path.exists(local_index) else 0
+                                    local_mtime = (
+                                        os.path.getmtime(local_index)
+                                        if os.path.exists(local_index)
+                                        else 0
+                                    )
                                     if _should_sync_index(remote_mtime, local_mtime):
                                         tmp_index = f"{local_index}.tmp"
                                         sftp.get(remote_index, tmp_index)
@@ -682,7 +740,8 @@ rm -f "$JOB_DIR/pid"
         local_job_dir = (config.provider_config or {}).get("workspace_dir")
         if not local_job_dir:
             raise ValueError(
-                "SSH provider requires workspace_dir in provider_config (should be set by launch_template)"
+                "SSH provider requires workspace_dir in provider_config "
+                "(should be set by launch_template)"
             )
 
         # Remote directory: if the remote system disk is full (>90%),
@@ -726,7 +785,9 @@ rm -f "$JOB_DIR/pid"
         if config.run:
             commands.append(config.run)
 
-        full_command = " && ".join(commands) if commands else "echo 'No command specified'"
+        full_command = (
+            " && ".join(commands) if commands else "echo 'No command specified'"
+        )
 
         # Execute on remote server
         try:
@@ -860,7 +921,9 @@ rm -f "$JOB_DIR/pid"
             else:
                 # status == "running" or unknown - check if PID file exists
                 try:
-                    pid_stdout, _, _ = self._ssh_execute(f"cat {job_dir}/pid 2>/dev/null", timeout=2)
+                    pid_stdout, _, _ = self._ssh_execute(
+                        f"cat {job_dir}/pid 2>/dev/null", timeout=2
+                    )
                     if pid_stdout.strip():
                         state = ClusterState.UP
                     else:
@@ -1018,9 +1081,13 @@ rm -f "$JOB_DIR/pid"
         job_dir = job_info["job_dir"]
         try:
             if tail_lines:
-                stdout, _, _ = self._ssh_execute(f"tail -n {tail_lines} {job_dir}/stdout.log 2>/dev/null")
+                stdout, _, _ = self._ssh_execute(
+                    f"tail -n {tail_lines} {job_dir}/stdout.log 2>/dev/null"
+                )
             else:
-                stdout, _, _ = self._ssh_execute(f"cat {job_dir}/stdout.log 2>/dev/null")
+                stdout, _, _ = self._ssh_execute(
+                    f"cat {job_dir}/stdout.log 2>/dev/null"
+                )
             if stdout:
                 return stdout
         except Exception:
@@ -1058,7 +1125,11 @@ rm -f "$JOB_DIR/pid"
         for job_id, job_info in self._jobs.items():
             if job_info["cluster_name"] == cluster_name:
                 status = self.get_cluster_status(cluster_name)
-                state = JobState.RUNNING if status.state == ClusterState.UP else JobState.COMPLETED
+                state = (
+                    JobState.RUNNING
+                    if status.state == ClusterState.UP
+                    else JobState.COMPLETED
+                )
                 jobs.append(
                     JobInfo(
                         job_id=job_id,
@@ -1082,7 +1153,9 @@ rm -f "$JOB_DIR/pid"
     def show_gpus(self) -> List[GpuInfo]:
         """List GPUs available on the remote server."""
         try:
-            stdout, _, exit_code = self._ssh_execute("nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null")
+            stdout, _, exit_code = self._ssh_execute(
+                "nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null"
+            )
             if exit_code != 0 or not stdout.strip():
                 return []
 
@@ -1093,7 +1166,10 @@ rm -f "$JOB_DIR/pid"
                 if name:
                     gpu_counts[name] = gpu_counts.get(name, 0) + 1
 
-            return [GpuInfo(gpu=name, count=count) for name, count in sorted(gpu_counts.items())]
+            return [
+                GpuInfo(gpu=name, count=count)
+                for name, count in sorted(gpu_counts.items())
+            ]
         except Exception as e:
             logger.warning(f"Failed to get GPU info: {e}")
             return []
